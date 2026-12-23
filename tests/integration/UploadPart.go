@@ -1033,6 +1033,13 @@ func UploadPart_default_retention_checksum_required(s *S3Conf) error {
 	}, withLock())
 }
 
+// streamingPartChunk is half of the part that the concurrent abort and
+// complete tests stream. The gateway can answer NoSuchUpload before it has read
+// any of the part. It then discards up to 256 KiB of the body and closes the
+// connection, so the client of a larger part can get a connection reset instead
+// of the response.
+const streamingPartChunk = 64 * 1024
+
 type uploadPartHTTPResult struct {
 	resp *http.Response
 	err  error
@@ -1115,10 +1122,9 @@ func UploadPart_concurrent_abort(s *S3Conf) error {
 			return err
 		}
 
-		const chunkSize = 1024 * 1024
-		chunk := bytes.Repeat([]byte("a"), chunkSize)
+		chunk := bytes.Repeat([]byte("a"), streamingPartChunk)
 
-		up, err := startStreamingUploadPart(s, bucket, obj, *upload.UploadId, 1, 2*chunkSize)
+		up, err := startStreamingUploadPart(s, bucket, obj, *upload.UploadId, 1, 2*streamingPartChunk)
 		if err != nil {
 			return err
 		}
@@ -1226,10 +1232,9 @@ func UploadPart_concurrent_complete(s *S3Conf) error {
 			return fmt.Errorf("upload part 1: %w", err)
 		}
 
-		const chunkSize = 1024 * 1024
-		chunk := bytes.Repeat([]byte("b"), chunkSize)
+		chunk := bytes.Repeat([]byte("b"), streamingPartChunk)
 
-		up, err := startStreamingUploadPart(s, bucket, obj, *upload.UploadId, 2, 2*chunkSize)
+		up, err := startStreamingUploadPart(s, bucket, obj, *upload.UploadId, 2, 2*streamingPartChunk)
 		if err != nil {
 			return err
 		}

@@ -62,6 +62,9 @@ build_run_and_log_command() {
 
   pid="$!"
   if ! verify_process_started "$process_number" "$pid" "$log_file"; then
+    # the caller doesn't get the PID of a gateway that failed to start, so
+    # one that is only slow has to be stopped here
+    stop_versity_process "$pid"
     return 1
   fi
 
@@ -265,18 +268,39 @@ run_versity_app() {
   return 0
 }
 
+# stop_versity_process stops a gateway and waits for it to exit, so that its
+# ports are free for the next one. It polls, as the gateway usually isn't a child
+# of this shell and can't be waited for. The gateway gets 15 seconds, more than
+# the 10 it gives requests to finish, before it is killed.
 stop_versity_process() {
-  if ! check_param_count "stop_single_process" "versitygw PID" 1 $#; then
+  if ! check_param_count "stop_versity_process" "versitygw PID" 1 $#; then
     return 1
   fi
-  log 5 "stop process with ID: $1"
-  # shellcheck disable=SC2086
-  if ps_result=$(ps -p $1 2>&1) > /dev/null; then
-    kill "$1"
-    wait "$1" 2>/dev/null || true
-  else
-    log 3 "error stopping versity app: $ps_result"
+  local pid="$1" signal check_num
+
+  log 5 "stop process with ID: $pid"
+  for signal in TERM KILL; do
+    kill -s "$signal" "$pid" 2>/dev/null || true
+    for ((check_num=1; check_num<=150; check_num++)); do
+      if ! is_process_running "$pid"; then
+        return 0
+      fi
+      sleep 0.1
+    done
+    log 3 "versitygw process $pid is still running after SIG$signal"
+  done
+  return 1
+}
+
+# is_process_running fails if the process doesn't exist, or is a zombie
+is_process_running() {
+  if ! check_param_count "is_process_running" "PID" 1 $#; then
+    return 1
   fi
+  local proc_state
+
+  proc_state=$(ps -p "$1" -o state= 2>/dev/null | tr -d ' ')
+  [[ -n "$proc_state" && "$proc_state" != Z* ]]
 }
 
 check_versity_process_status() {
